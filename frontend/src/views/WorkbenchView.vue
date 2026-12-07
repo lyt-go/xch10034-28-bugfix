@@ -86,8 +86,41 @@
       </form>
     </div>
 
+    <div v-if="showActionModal" class="modal-backdrop" data-testid="action-modal">
+      <form class="modal" @submit.prevent="submitAction">
+        <h3>{{ actionSchema?.title ?? pendingAction?.action }}</h3>
+        <p class="modal-tip">办理对象：{{ meta.name }} #{{ pendingAction?.rowId }}（{{ pendingAction?.rowName }}）</p>
+        <label v-for="field in actionSchema?.fields ?? []" :key="field.key" class="create-field">
+          <span>{{ field.label }}<em v-if="field.required"> *</em></span>
+          <select
+            v-if="field.options"
+            v-model="actionValues[field.key]"
+            :data-testid="`action-field-${field.key}`"
+            :required="field.required"
+          >
+            <option value="" disabled>请选择{{ field.label }}</option>
+            <option v-for="option in field.options" :key="option" :value="option">{{ option }}</option>
+          </select>
+          <input
+            v-else
+            v-model="actionValues[field.key]"
+            :data-testid="`action-field-${field.key}`"
+            :placeholder="field.placeholder ?? ''"
+            :required="field.required"
+          />
+        </label>
+        <div class="page-actions">
+          <button class="btn" type="button" @click="showActionModal = false">取消</button>
+          <button class="btn primary" data-testid="submit-action" type="submit" :disabled="actionRunning">
+            {{ actionRunning ? '提交中…' : '确认办理' }}
+          </button>
+        </div>
+      </form>
+    </div>
+
     <footer class="page-foot">
       <span>共 {{ total }} 条{{ meta.name }}记录</span>
+      <span v-if="successMessage" class="success-text" data-testid="action-success">{{ successMessage }}</span>
       <span v-if="errorMessage" class="error-text">{{ errorMessage }}</span>
     </footer>
   </section>
@@ -103,6 +136,7 @@ import {
   moduleMeta,
   runAction as applyAction,
 } from '@/api/backend-service'
+import { actionFormSchema, type ActionFormSchema } from '@/data/action-forms'
 import type { EntryRow } from '@/data/types'
 
 const props = defineProps<{ moduleKey: string }>()
@@ -110,17 +144,29 @@ const meta = moduleMeta(props.moduleKey)
 const rows = ref<EntryRow[]>([])
 const total = ref(0)
 const errorMessage = ref('')
+const successMessage = ref('')
 const filters = ref<Record<string, string>>({})
 const filterFields = meta.fields.slice(0, 3)
 const showCreate = ref(false)
 const creating = ref(false)
 const createValues = ref<Record<string, string>>({})
+const showActionModal = ref(false)
+const actionRunning = ref(false)
+const pendingAction = ref<{ action: string; rowId: number; rowName: string } | null>(null)
+const actionValues = ref<Record<string, string>>({})
+const actionSchema = computed<ActionFormSchema | undefined>(() =>
+  pendingAction.value ? actionFormSchema(pendingAction.value.action) : undefined,
+)
 const stats = computed(() => [
   { label: meta.metrics[0], value: total.value },
-  { label: meta.metrics[1], value: rows.value.filter((row) => row.status === meta.statuses[1]).length },
+  {
+    label: meta.metrics[1],
+    value: rows.value.filter((row) => row.status === (meta.statStatuses?.[0] ?? meta.statuses[1])).length,
+  },
   {
     label: meta.metrics[2],
-    value: rows.value.filter((row) => row.status === (meta.statuses.includes('已确认') ? '已确认' : meta.statuses[meta.statuses.length - 1])).length,
+    value: rows.value.filter((row) => row.status === (meta.statStatuses?.[1]
+      ?? (meta.statuses.includes('已确认') ? '已确认' : meta.statuses[meta.statuses.length - 1]))).length,
   },
 ])
 const statusSummary = computed(() =>
@@ -167,9 +213,41 @@ async function submitCreate() {
 
 async function runAction(action: string, row: EntryRow) {
   errorMessage.value = ''
+  successMessage.value = ''
+  const schema = actionFormSchema(action)
+  if (schema) {
+    pendingAction.value = {
+      action,
+      rowId: Number(row.id),
+      rowName: String(row[meta.fields[0]] ?? row.id),
+    }
+    actionValues.value = Object.fromEntries(schema.fields.map((field) => [field.key, '']))
+    showActionModal.value = true
+    return
+  }
+  await dispatchAction(action, Number(row.id), {})
+}
+
+async function submitAction() {
+  if (!pendingAction.value) return
+  actionRunning.value = true
+  errorMessage.value = ''
   try {
-    const result = await applyAction(meta.key, Number(row.id), action)
+    const values = Object.fromEntries(
+      Object.entries(actionValues.value).filter(([, value]) => value.trim() !== ''),
+    )
+    await dispatchAction(pendingAction.value.action, pendingAction.value.rowId, values)
+    showActionModal.value = false
+  } finally {
+    actionRunning.value = false
+  }
+}
+
+async function dispatchAction(action: string, rowId: number, values: Record<string, string>) {
+  try {
+    const result = await applyAction(meta.key, rowId, action, values)
     if (!result.ok) throw new Error(result.message)
+    successMessage.value = result.message
     await reload()
   } catch (error) {
     errorMessage.value = error instanceof Error ? error.message : '操作失败'

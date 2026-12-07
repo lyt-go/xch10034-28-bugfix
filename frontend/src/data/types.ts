@@ -18,6 +18,8 @@ export type ModuleMeta = {
   actions: string[]
   actionTargets: Record<string, string>
   hold?: { action: string; source: string; match_field: string; source_status: string; message: string } | null
+  // 统计卡片第2、3张实际计数的状态；缺省时沿用通用规则（状态序第2个/最后一个）
+  statStatuses?: [string, string]
   metrics: string[]
 }
 

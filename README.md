@@ -75,3 +75,21 @@ npm run dev
 - 各模块的校验和状态流转位于对应的服务文件中。
 - 列表接口统一返回 `{ items, total, page, size }`，动作接口统一返回 `{ ok, message }`。
 - 状态流转只允许在 `app/services` 里改，路由层不做业务判断。
+- 带参数动作通过 `POST /api/{module}/{id}/actions` 的 `values` 透传（如消耗登记的`关联工单号`）。
+
+## 测试
+
+```bash
+# 领域全链路（消耗/过期区分、纸件补签、实领复核、幂等核销、跨工单隔离）
+cd backend
+WORKBENCH_DB=/tmp/wb_test.sqlite3 .venv/bin/python -I tests/test_supply_flow.py
+
+# HTTP 冒烟（先启动 uvicorn，再执行）
+WORKBENCH_DB=/tmp/wb_http.sqlite3 .venv/bin/uvicorn app.main:app --port 8011 &
+.venv/bin/python -I tests/test_http_smoke.py
+```
+
+应急物资与消毒灭源的消耗/过期交接规则集中在
+`app/services/emergency_supply.py` 与 `app/services/disinfect_work.py`：
+消耗只认绑定工单的实际签领箱数（已签收/纸件补签/复核通过），按箱幂等扣减；
+过期只处置未证明领用的余量，期限前有效签领不受影响。
